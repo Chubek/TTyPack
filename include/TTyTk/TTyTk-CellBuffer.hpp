@@ -40,8 +40,13 @@ public:
 
     inline void put(const std::size_t row, const std::size_t column, Cell cell) {
         if (row >= rows_ || column >= columns_) return;
+        // Remove any wide-cell remnants touched by this write.
+        if (at(row, column).continuation && column > 0) at(row, column - 1) = Cell{};
+        if (column + 1 < columns_ && at(row, column + 1).continuation) at(row, column + 1) = Cell{};
+        if (column > 0 && at(row, column - 1).continuation) at(row, column - 1) = Cell{};
         const auto width = std::max(1, charwidth::of_string(cell.grapheme));
         cell.continuation = false;
+        if (width == 2 && column + 1 >= columns_) cell.grapheme = " ";
         at(row, column) = std::move(cell);
         if (width == 2 && column + 1 < columns_) {
             at(row, column + 1) = Cell{"", at(row, column).attributes, at(row, column).foreground,
