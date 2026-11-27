@@ -17,26 +17,17 @@ struct Presence {
 
 class Host {
 public:
-    explicit Host(p2p::Node& node) : node_(&node) {}
-    [[nodiscard]] auto invite(const Permissions permissions) const -> std::string {
-        return permissions == Permissions::ReadOnly ? "readonly" : "readwrite";
-    }
-
-private:
-    p2p::Node* node_{};
+    explicit Host(p2p::Node&) {}
+    /// Returns no token until an authenticated sharing transport is available.
+    [[nodiscard]] auto invite(Permissions) const -> std::string { return {}; }
 };
 
 class Guest {
 public:
-    [[nodiscard]] static auto join(const std::string& invite) -> Guest {
-        Guest result;
-        result.permission_ = invite == "readonly" ? Permissions::ReadOnly : Permissions::ReadWrite;
-        return result;
-    }
-    [[nodiscard]] auto permission() const noexcept -> Permissions { return permission_; }
-
-private:
-    Permissions permission_{Permissions::ReadOnly};
+    /// Unverified tokens never grant access, regardless of their spelling.
+    [[nodiscard]] static auto join(const std::string&) -> Guest { return {}; }
+    [[nodiscard]] auto connected() const noexcept -> bool { return false; }
+    [[nodiscard]] auto permission() const noexcept -> Permissions { return Permissions::ReadOnly; }
 };
 
 }  // namespace ttyutils::share

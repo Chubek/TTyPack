@@ -11,11 +11,12 @@ scrolling primitives:
   horizontal scrolling;
 - `HexView` presents large binary files with linked hex/ASCII panes,
   annotations, and inspection;
-- `MarkdownView` renders CommonMark-style content, code highlighting, and
-  terminal hyperlinks;
-- `LogView` follows rotating files with filters, rules, and pause-on-scroll;
-- `ImageView` negotiates Kitty, iTerm2, and Sixel backends with a cell-based
-  fallback.
+- `MarkdownView` renders a Markdown subset with headings, fenced blocks,
+  a table of contents, and link labels;
+- `LogView` follows rotating files through caller-driven polling, with
+  filters, rules, and pause-on-scroll;
+- `ImageView` draws RGB cells and exposes Kitty, iTerm2, and Sixel output.
+  The caller selects a supported backend and handles transport.
 
 Use a viewer as a model-driven component. A pager should not require the
 whole input stream in memory, and a log view should not block the event loop
@@ -56,3 +57,7 @@ needs an interactive screen.
 Remote code should surface authentication failures, reconnect state, and
 permission changes in the UI. Do not silently grant clipboard, write, or
 session-sharing access.
+
+The current multiplexer is an in-process registry, not a daemon. The
+peer-to-peer and roaming types model local state; they do not provide
+encrypted transport, and session sharing does not authenticate remote peers.

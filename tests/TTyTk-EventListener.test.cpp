@@ -13,4 +13,20 @@ int main() {
     const auto* resize = std::get_if<ttytk::Resize>(&event);
     assert(resize != nullptr && resize->columns == 80);
     assert(!bus.poll(event));
+
+    ttytk::EventBus reentrant;
+    unsigned first{}, inserted{};
+    reentrant.subscribe({});
+    reentrant.subscribe([&](const ttytk::Event& posted) {
+        ++first;
+        ttytk::Event queued;
+        assert(reentrant.poll(queued));
+        assert(queued.index() == posted.index());
+        if (first == 1) {
+            reentrant.subscribe([&](const ttytk::Event&) { ++inserted; });
+            reentrant.post(ttytk::UserEvent{"next"});
+        }
+    });
+    reentrant.post(ttytk::input::Paste{"paste"});
+    assert(first == 2 && inserted == 1 && !reentrant.poll(event));
 }

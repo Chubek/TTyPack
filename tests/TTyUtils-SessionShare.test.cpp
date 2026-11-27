@@ -1,3 +1,14 @@
 #include <TTyUtils/TTyUtils-SessionShare.hpp>
 #include <cassert>
-int main() { ttyutils::p2p::Node node{{"id"}}; ttyutils::share::Host host{node}; assert(ttyutils::share::Guest::join(host.invite(ttyutils::share::Permissions::ReadOnly)).permission()==ttyutils::share::Permissions::ReadOnly); return 0; }
+
+int main() {
+    using namespace ttyutils::share;
+    ttyutils::p2p::Node node;
+    Host host{node};
+    assert(host.invite(Permissions::ReadWrite).empty());
+    for (const auto* token : {"", "readwrite", "forged"}) {
+        const auto guest = Guest::join(token);
+        assert(!guest.connected());
+        assert(guest.permission() == Permissions::ReadOnly);
+    }
+}

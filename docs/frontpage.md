@@ -34,7 +34,7 @@ backends, and peer-to-peer session features.
 
 ## Design principles
 
-1. Keep TTyTk synchronous and non-blocking; callers own polling and scheduling.
+1. Keep TTyTk synchronous; callers own polling, descriptor flags, and scheduling.
 2. Keep TTyUtils policy-rich, composable, and coroutine-friendly.
 3. Preserve UTF-8 internally and use grapheme/display-cell semantics at the
    terminal boundary.

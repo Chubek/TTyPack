@@ -13,4 +13,16 @@ int main() {
     ttytk::Result<int> error{ttytk::Error{7, "failure"}};
     assert(!error);
     assert(error.error().code == 7);
+
+    ttytk::Result<void> ok;
+    ok.value();
+    ttytk::Result<void> failure{ttytk::Error{1, "failure"}};
+    assert(!failure);
+    bool threw = false;
+    try {
+        failure.value();
+    } catch (const std::bad_variant_access&) {
+        threw = true;
+    }
+    assert(threw);
 }

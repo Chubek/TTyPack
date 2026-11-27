@@ -4,6 +4,7 @@
 #include <TTyUtils/TTyUtils-Terminal.hpp>
 
 #include <cstddef>
+#include <deque>
 #include <string>
 #include <utility>
 #include <vector>
@@ -41,19 +42,27 @@ private:
     std::vector<Window> windows_;
 };
 
+/// In-process registry. Sessions survive client detachment while the server lives.
 class Server {
 public:
-    Session& create(std::string name) { sessions_.emplace_back(std::move(name)); return sessions_.back(); }
-    [[nodiscard]] auto sessions() const noexcept -> const std::vector<Session>& { return sessions_; }
+    Session& create(std::string name) {
+        if (auto* existing = find(name)) return *existing;
+        sessions_.emplace_back(std::move(name));
+        return sessions_.back();
+    }
+    [[nodiscard]] auto find(const std::string& name) noexcept -> Session* {
+        for (auto& session : sessions_) if (session.name() == name) return &session;
+        return nullptr;
+    }
+    [[nodiscard]] auto sessions() const noexcept -> const std::deque<Session>& { return sessions_; }
 
 private:
-    std::vector<Session> sessions_;
+    std::deque<Session> sessions_;
 };
 
 class Client {
 public:
     Session* attach_or_create(Server& server, const std::string& name) {
-        for (auto& session : server.sessions()) if (session.name() == name) return const_cast<Session*>(&session);
         return &server.create(name);
     }
 };

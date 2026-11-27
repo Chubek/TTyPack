@@ -14,6 +14,11 @@ EventLoop → Terminal → Theme → Widget → Layout → Focus → App
 terminal and connects input, resize, and rendering. `App` coordinates the
 widget tree, focus, theme, and shutdown.
 
+`App::dispatch` routes decoded keyboard events to the focused widget and
+pointer events by hit testing, then bubbles unhandled events to ancestors
+within the active focus scope. A headless app keeps draw output in
+`screen()` rather than writing terminal control sequences.
+
 Widgets should render from state and emit intents through callbacks or
 events. They should not reach directly into a PTY or global process state.
 
@@ -52,5 +57,8 @@ width is measured with TTyTk display-width utilities.
 builds on it for open, save, and directory selection. `Progress` supports
 determinate and indeterminate work, including multiple concurrent jobs.
 
-Coroutine-facing APIs should be awaited from the event loop; callback forms
-remain useful for code that does not otherwise use coroutines.
+`message_box`, `confirm`, and `prompt` now return an owned `Dialog` instead
+of an immediate default answer. Attach it to a caller-owned overlay, call
+`open()`, and consume the decision with `on_result` or `co_await *dialog`.
+For a prompt, read `input_text()` on acceptance. The application owns the
+overlay and decides when to remove it.

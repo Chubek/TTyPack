@@ -8,13 +8,16 @@
 
 namespace ttytk::esc {
 
-// ECMA-48 §5.4: 7-bit representations of the format effectors.
+/** @brief ECMA-48 7-bit Control Sequence Introducer. */
 inline constexpr std::string_view csi{"\x1B["};
+/** @brief ECMA-48 7-bit Operating System Command introducer. */
 inline constexpr std::string_view osc{"\x1B]"};
+/** @brief ECMA-48 7-bit Device Control String introducer. */
 inline constexpr std::string_view dcs{"\x1BP"};
+/** @brief ECMA-48 7-bit String Terminator. */
+inline constexpr std::string_view st{"\x1B\\"};
 
-// NOTE(agent): The manifest's sgr example requires attribute values but does
-// not list them. These scoped constants are the minimal SGR parameter surface.
+/** @brief Basic ECMA-48 Select Graphic Rendition parameters. */
 enum Sgr : unsigned {
     Reset = 0,
     Bold = 1,
@@ -43,24 +46,45 @@ enum Sgr : unsigned {
     return sgr({static_cast<unsigned>(parameter)});
 }
 
-// ECMA-48 §8.3.5, CUP: coordinates are one-based and default to 1.
+/** @brief Build ECMA-48 CUP; coordinates are one-based and zero means 1. */
 [[nodiscard]] inline auto cursor_to(const unsigned row, const unsigned column) -> std::string {
     return std::string{csi} + std::to_string(row == 0 ? 1 : row) + ';' +
            std::to_string(column == 0 ? 1 : column) + 'H';
 }
 
-// xterm ctlseqs: ED 2 erases the complete display.
+/** @brief Erase the complete display (ED 2), without moving the cursor. */
 [[nodiscard]] inline auto clear() -> std::string {
     return std::string{csi} + "2J";
 }
 
-// xterm ctlseqs: OSC 8 hyperlinks use OSC 8 ; params ; URI ST, with an empty
-// URI closing the active hyperlink.
+namespace detail {
+
+[[nodiscard]] inline auto printable_utf8(const std::string_view text) -> std::string {
+    std::string result;
+    result.reserve(text.size());
+    for (std::size_t offset = 0; offset < text.size();) {
+        const auto scalar = ttytk::detail::decode_utf8_scalar(text, offset);
+        if (scalar.valid && scalar.value >= 0x20U &&
+            !(scalar.value >= 0x7FU && scalar.value <= 0x9FU)) {
+            result += text.substr(offset, scalar.length);
+        }
+        offset += scalar.length;
+    }
+    return result;
+}
+
+}  // namespace detail
+
+/** @brief Build OSC 8 hyperlink delimiters; URIs must be control-free UTF-8. */
 struct Hyperlink {
     [[nodiscard]] static inline auto open(const std::string_view uri) -> std::string {
-        return std::string{osc} + "8;;" + std::string(uri) + "\x1b\\";
+        const auto clean = detail::printable_utf8(uri);
+        if (clean != uri) return close();
+        return std::string{osc} + "8;;" + clean + std::string{st};
     }
-    [[nodiscard]] static inline auto close() -> std::string { return std::string{osc} + "8;;\x1b\\"; }
+    [[nodiscard]] static inline auto close() -> std::string {
+        return std::string{osc} + "8;;" + std::string{st};
+    }
 };
 
 }  // namespace ttytk::esc

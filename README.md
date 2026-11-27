@@ -61,4 +61,6 @@ docs/                 Doxygen configuration and manual chapters
 ```
 
 TTyPack is POSIX-first. Linux and macOS are the supported platform targets
-for OS-facing headers.
+for OS-facing headers. Terminal emulation and extension support cover a
+subset of terminal behavior, not a complete xterm replacement. The
+dependency-free build does not provide TLS or SSH authentication.

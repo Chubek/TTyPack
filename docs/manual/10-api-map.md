@@ -34,6 +34,7 @@ header path is the stable include path.
 | EventListener | `TTyTk/TTyTk-EventListener.hpp` |
 | CellBuffer | `TTyTk/TTyTk-CellBuffer.hpp` |
 | Damage | `TTyTk/TTyTk-Damage.hpp` |
+| RectOps | `TTyTk/TTyTk-RectOps.hpp` |
 | Scrollback | `TTyTk/TTyTk-Scrollback.hpp` |
 | Tabstops | `TTyTk/TTyTk-Tabstops.hpp` |
 | Selection | `TTyTk/TTyTk-Selection.hpp` |

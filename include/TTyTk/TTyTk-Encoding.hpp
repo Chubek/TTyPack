@@ -3,97 +3,41 @@
 #include <TTyTk/TTyTk-Core.hpp>
 
 #include <array>
-#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace ttytk::utf8 {
 
+/** Unicode replacement character used for malformed input. */
 inline constexpr char32_t replacement_character = U'\uFFFD';
 
-namespace detail {
-
-[[nodiscard]] constexpr auto continuation(const unsigned char byte) noexcept -> bool {
-    return (byte & 0xC0U) == 0x80U;
-}
-
-[[nodiscard]] inline auto decode_one(const std::string_view input,
-                                     const std::size_t offset,
-                                     std::size_t& consumed) noexcept -> char32_t {
-    const auto first = static_cast<unsigned char>(input[offset]);
-    consumed = 1;
-    if (first <= 0x7FU) {
-        return static_cast<char32_t>(first);
-    }
-
-    std::size_t length = 0;
-    char32_t codepoint = 0;
-    char32_t minimum = 0;
-    if (first >= 0xC2U && first <= 0xDFU) {
-        length = 2;
-        codepoint = static_cast<char32_t>(first & 0x1FU);
-        minimum = 0x80;
-    } else if (first >= 0xE0U && first <= 0xEFU) {
-        length = 3;
-        codepoint = static_cast<char32_t>(first & 0x0FU);
-        minimum = 0x800;
-    } else if (first >= 0xF0U && first <= 0xF4U) {
-        length = 4;
-        codepoint = static_cast<char32_t>(first & 0x07U);
-        minimum = 0x10000;
-    } else {
-        return replacement_character;
-    }
-
-    if (input.size() - offset < length) {
-        return replacement_character;
-    }
-    for (std::size_t index = 1; index < length; ++index) {
-        const auto byte = static_cast<unsigned char>(input[offset + index]);
-        if (!continuation(byte)) {
-            return replacement_character;
-        }
-        codepoint = static_cast<char32_t>((codepoint << 6U) | (byte & 0x3FU));
-    }
-
-    if (codepoint < minimum || codepoint > 0x10FFFF ||
-        (codepoint >= 0xD800 && codepoint <= 0xDFFF)) {
-        return replacement_character;
-    }
-    consumed = length;
-    return codepoint;
-}
-
-}  // namespace detail
-
-// Unicode Standard, UTF-8 definition D92: malformed subsequences produce U+FFFD.
+/** Decode UTF-8, replacing every maximal malformed subpart with U+FFFD. */
 [[nodiscard]] inline auto decode(const std::string_view input) -> std::vector<char32_t> {
     std::vector<char32_t> output;
     output.reserve(input.size());
     for (std::size_t offset = 0; offset < input.size();) {
-        std::size_t consumed = 0;
-        output.push_back(detail::decode_one(input, offset, consumed));
-        offset += consumed;
+        const auto scalar = ttytk::detail::decode_utf8_scalar(input, offset);
+        output.push_back(scalar.value);
+        offset += scalar.length;
     }
     return output;
 }
 
+/** Decode a byte span without copying the input. */
 [[nodiscard]] inline auto decode(const Span<const std::byte> input) -> std::vector<char32_t> {
-    std::string bytes;
-    bytes.reserve(input.size());
-    for (const auto byte : input) {
-        bytes.push_back(static_cast<char>(std::to_integer<unsigned char>(byte)));
-    }
-    return decode(bytes);
+    if (input.empty()) return {};
+    return decode(std::string_view{reinterpret_cast<const char*>(input.data()), input.size()});
 }
 
-[[nodiscard]] inline auto encode(const char32_t codepoint) -> std::string {
+namespace detail {
+
+/** Append a scalar as UTF-8, substituting U+FFFD for a non-scalar value. */
+inline void append(std::string& output, const char32_t codepoint) {
     const auto scalar = (codepoint > 0x10FFFF ||
                          (codepoint >= 0xD800 && codepoint <= 0xDFFF))
                             ? replacement_character
                             : codepoint;
-    std::string output;
     if (scalar <= 0x7F) {
         output.push_back(static_cast<char>(scalar));
     } else if (scalar <= 0x7FF) {
@@ -109,28 +53,32 @@ namespace detail {
         output.push_back(static_cast<char>(0x80U | ((scalar >> 6U) & 0x3FU)));
         output.push_back(static_cast<char>(0x80U | (scalar & 0x3FU)));
     }
+}
+
+}  // namespace detail
+
+/** Encode one Unicode scalar as UTF-8. */
+[[nodiscard]] inline auto encode(const char32_t codepoint) -> std::string {
+    std::string output;
+    detail::append(output, codepoint);
     return output;
 }
 
+/** Encode a sequence of Unicode scalars as UTF-8. */
 [[nodiscard]] inline auto encode(const Span<const char32_t> codepoints) -> std::string {
     std::string output;
     for (const auto codepoint : codepoints) {
-        output += encode(codepoint);
+        detail::append(output, codepoint);
     }
     return output;
 }
 
+/** Return whether the entire byte sequence is well-formed UTF-8. */
 [[nodiscard]] inline auto validate(const std::string_view input) noexcept -> bool {
     for (std::size_t offset = 0; offset < input.size();) {
-        std::size_t consumed = 0;
-        if (detail::decode_one(input, offset, consumed) == replacement_character &&
-            static_cast<unsigned char>(input[offset]) != 0xEFU) {
-            return false;
-        }
-        if (consumed == 1 && static_cast<unsigned char>(input[offset]) >= 0x80U) {
-            return false;
-        }
-        offset += consumed;
+        const auto scalar = ttytk::detail::decode_utf8_scalar(input, offset);
+        if (!scalar.valid) return false;
+        offset += scalar.length;
     }
     return true;
 }
@@ -139,8 +87,7 @@ namespace detail {
 
 namespace ttytk::cp {
 
-// NOTE(agent): The manifest requires selecting Latin-1 or CP437 but exposes no
-// selector type. Codepage is the minimal public type needed by both conversions.
+/** Supported single-byte code pages. CP437 retains ASCII control bytes. */
 enum class Codepage { latin1, cp437 };
 
 namespace detail {
@@ -174,15 +121,17 @@ inline constexpr std::array<char32_t, 128> cp437_upper = {
 
 }  // namespace detail
 
+/** Convert a single-byte code page to UTF-8. */
 [[nodiscard]] inline auto to_utf8(const std::string_view input,
                                   const Codepage page = Codepage::latin1) -> std::string {
     std::string output;
     for (const unsigned char byte : input) {
-        output += utf8::encode(detail::decode_byte(byte, page));
+        utf8::detail::append(output, detail::decode_byte(byte, page));
     }
     return output;
 }
 
+/** Convert UTF-8 to a code page, substituting `?` for unrepresentable scalars. */
 [[nodiscard]] inline auto from_utf8(const std::string_view input,
                                     const Codepage page = Codepage::latin1) -> std::string {
     std::string output;

@@ -33,8 +33,10 @@ layer:
 target_link_libraries(my_terminal PRIVATE TTyPack::TTyTk)
 ```
 
-The targets are interface libraries. Linking them supplies the include path
-and the C++20 requirement; there is no runtime library to deploy.
+The targets are interface libraries. Linking them supplies the include path,
+the C++20 requirement, and any system thread flags. There is no TTyPack
+runtime library to deploy. For an installed copy, replace `add_subdirectory`
+with `find_package(TTyPack CONFIG REQUIRED)`.
 
 ## Include a bundle
 

@@ -14,9 +14,15 @@ if (!ttytk::utf8::validate(bytes)) {
 }
 ```
 
-Use `grapheme::segment` for cursor movement and `charwidth::of` for layout.
+Use `grapheme::segment` for cursor movement, `charwidth::of` for an individual
+code point, and `layout::measure` for grapheme-aware layout.
 A grapheme can contain multiple code points and can occupy zero, one, or two
 terminal cells.
+
+Grapheme segmentation, width, and bidirectional properties use Unicode 16
+data. Display layout does not expand tabs or implement the full Unicode
+line-breaking algorithm. Bidirectional reordering does not provide font
+shaping.
 
 ## Escape sequences
 
@@ -30,8 +36,8 @@ input can split any sequence across reads.
 
 ```cpp
 ttytk::Automaton parser;
-parser.on_print = [&](std::u32string_view text) {
-    // Add printable graphemes to the virtual screen.
+parser.on_print = [&](std::string_view bytes) {
+    // Forward printable bytes to the screen's incremental UTF-8 decoder.
 };
 parser.on_csi = [&](const auto& sequence) {
     // Apply a CSI operation to terminal state.
@@ -39,8 +45,9 @@ parser.on_csi = [&](const auto& sequence) {
 parser.feed(data.data(), data.size());
 ```
 
-Reset parser state when abandoning a stream. Do not assume a read boundary
-matches a protocol boundary.
+Reset parser state when abandoning a stream. Do not assume a read or
+`on_print` callback boundary matches a protocol or UTF-8 character boundary.
+Callback views are borrowed; copy any bytes you need after the callback.
 
 ## Cell buffers
 
@@ -51,7 +58,8 @@ cell. Resize and scroll operations must preserve that invariant.
 Use:
 
 - `RectOps` for rectangular copy, fill, erase, and checksum operations;
-- `Scrollback` for lines evicted from the visible grid;
+- `Scrollback` for lines evicted from the visible grid; mark soft-wrapped
+  rows when storing them so reflow preserves hard line breaks;
 - `Tabstops` for HTS, TBC, CHT, and CBT behavior;
 - `Selection` for click-drag, word, line, and block selections;
 - `TextLayout` for width-aware wrapping and truncation;
@@ -67,8 +75,11 @@ the target terminal requires it.
 ## Rendering
 
 A render pass compares the desired `CellBuffer` with the renderer's cached
-terminal state. `Damage` tells the renderer where changes are possible;
+terminal state. Call `render(buffer, output, damage)` to restrict the
+comparison to marked cells, or omit `damage` to compare the whole buffer.
 `Renderer` emits cursor movement, mode changes, SGR, and text updates.
+Call `reset_cache()` if another writer changed the terminal or the output
+stream was redirected without changing its C++ stream object.
 
 The normal frame sequence is:
 

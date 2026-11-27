@@ -5,6 +5,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -20,12 +21,12 @@
 
 namespace ttytk {
 
-// NOTE(agent): The manifest does not specify version components or an exposed
-// version structure, so version() conservatively returns {major, minor, patch}.
+/** Return the library version as major, minor, and patch components. */
 [[nodiscard]] constexpr auto version() noexcept -> std::array<unsigned, 3> {
     return {0U, 1U, 0U};
 }
 
+/** An operation failure with a numeric code and diagnostic message. */
 struct Error {
     int code{};
     std::string message{};
@@ -34,8 +35,7 @@ struct Error {
         default;
 };
 
-// NOTE(agent): std::expected is unavailable in the required C++20 standard.
-// This minimal value-or-error type supplies the manifest's Result abstraction.
+/** Value-or-error storage for operations that return a value. */
 template <typename T>
 class Result {
 public:
@@ -76,6 +76,7 @@ private:
     std::variant<T, Error> storage_;
 };
 
+/** Value-or-error storage for operations with no success value. */
 template <>
 class Result<void> {
 public:
@@ -91,21 +92,74 @@ public:
         return has_value();
     }
 
+    /** Check that the operation succeeded without retrieving a value. */
+    void value() const {
+        if (!has_value()) throw std::bad_variant_access{};
+    }
+
     [[nodiscard]] auto error() & -> Error& {
-        return *error_;
+        return error_.value();
     }
 
     [[nodiscard]] auto error() const& -> const Error& {
-        return *error_;
+        return error_.value();
     }
 
 private:
     std::optional<Error> error_;
 };
 
+/** A non-owning view of contiguous objects. */
 template <typename T>
 using Span = std::span<T>;
 
+/** An owning byte buffer. */
 using Bytes = std::vector<std::byte>;
+
+namespace detail {
+
+struct Utf8Scalar {
+    char32_t value;
+    std::size_t length;
+    bool valid;
+};
+
+// Consume the longest prefix that can begin a well-formed UTF-8 scalar
+// (Unicode maximal subpart). All callers share the same recovery boundaries.
+[[nodiscard]] constexpr auto decode_utf8_scalar(const std::string_view input,
+                                               const std::size_t offset) noexcept -> Utf8Scalar {
+    if (offset >= input.size()) return {U'\uFFFD', 0, false};
+    const auto lead = static_cast<unsigned char>(input[offset]);
+    if (lead < 0x80) return {lead, 1, true};
+
+    unsigned length = 0;
+    char32_t value = 0;
+    if (lead >= 0xC2 && lead <= 0xDF) {
+        length = 2;
+        value = lead & 0x1F;
+    } else if (lead >= 0xE0 && lead <= 0xEF) {
+        length = 3;
+        value = lead & 0x0F;
+    } else if (lead >= 0xF0 && lead <= 0xF4) {
+        length = 4;
+        value = lead & 0x07;
+    } else {
+        return {U'\uFFFD', 1, false};
+    }
+
+    for (std::size_t index = 1; index < length; ++index) {
+        if (index >= input.size() - offset) return {U'\uFFFD', index, false};
+        const auto byte = static_cast<unsigned char>(input[offset + index]);
+        if (byte < 0x80 || byte > 0xBF ||
+            (index == 1 && ((lead == 0xE0 && byte < 0xA0) || (lead == 0xED && byte > 0x9F) ||
+                            (lead == 0xF0 && byte < 0x90) || (lead == 0xF4 && byte > 0x8F)))) {
+            return {U'\uFFFD', index, false};
+        }
+        value = (value << 6U) | (byte & 0x3FU);
+    }
+    return {value, length, true};
+}
+
+}  // namespace detail
 
 }  // namespace ttytk

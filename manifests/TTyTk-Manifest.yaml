@@ -12,7 +12,7 @@
 
 - name: EscapeCodes
   path: "include/TTyTk/TTyTk-EscapeCodes.hpp"
-  exposes: [esc::csi, esc::osc, esc::dcs, esc::sgr, esc::cursor_to, esc::clear]
+  exposes: [esc::csi, esc::osc, esc::dcs, esc::st, esc::sgr, esc::cursor_to, esc::clear, esc::Hyperlink]
   depends_on: [Core]
   description: >-
     Constants and builders for ANSI/VT escape sequences: CSI, OSC, DCS,
@@ -21,7 +21,7 @@
 
 - name: Automaton
   path: "include/TTyTk/TTyTk-Automaton.hpp"
-  exposes: [Automaton::feed, Automaton::reset, Automaton::on_csi, Automaton::on_osc, Automaton::on_print]
+  exposes: [Automaton::feed, Automaton::reset, Automaton::on_csi, Automaton::on_osc, Automaton::on_dcs, Automaton::on_escape, Automaton::on_control, Automaton::on_print, Automaton::max_sequence_bytes]
   depends_on: [Core, EscapeCodes]
   description: >-
     VT500-style state machine parser. Consumes raw bytes and dispatches
@@ -39,7 +39,7 @@
 
 - name: CharWidth
   path: "include/TTyTk/TTyTk-CharWidth.hpp"
-  exposes: [charwidth::of, charwidth::of_string, charwidth::is_wide, charwidth::is_zero]
+  exposes: [charwidth::of, charwidth::of_string, charwidth::of_grapheme, charwidth::is_wide, charwidth::is_zero]
   depends_on: [Core]
   description: >-
     Display-cell width of codepoints and strings per UAX #11 East Asian
@@ -75,7 +75,7 @@
 
 - name: ColorTools
   path: "include/TTyTk/TTyTk-ColorTools.hpp"
-  exposes: [color::Rgb, color::to_256, color::to_16, color::distance, color::parse, color::luminance]
+  exposes: [color::Rgb, color::to_256, color::to_16, color::from_16, color::from_256, color::distance, color::parse, color::luminance]
   depends_on: [Core]
   description: >-
     Color model conversions and quantization: truecolor to 256/16-color
@@ -94,7 +94,7 @@
 
 - name: CellBuffer
   path: "include/TTyTk/TTyTk-CellBuffer.hpp"
-  exposes: [Cell, CellBuffer::at, CellBuffer::put, CellBuffer::resize, CellBuffer::scroll, CellBuffer::clear]
+  exposes: [Cell, CellAttribute, CellBuffer::at, CellBuffer::put, CellBuffer::resize, CellBuffer::scroll, CellBuffer::clear]
   depends_on: [Core, CharWidth, Grampheme, ColorTools]
   description: >-
     2D grid of terminal cells holding grapheme, attributes, and colors.
@@ -108,7 +108,7 @@
   description: >-
     Ring-buffer history of lines evicted from the CellBuffer, with
     configurable limits, lazy compression, and reflow on width change.
-  examples: 'sb.set_limit(10'000); sb.push_line(std::move(line));'
+  examples: 'sb.set_limit(10''000); sb.push_line(std::move(line));'
 
 - name: Damage
   path: "include/TTyTk/TTyTk-Damage.hpp"
@@ -121,7 +121,7 @@
 
 - name: RectOps
   path: "include/TTyTk/TTyTk-RectOps.hpp"
-  exposes: [rect::copy, rect::fill, rect::erase, rect::checksum]
+  exposes: [rect::Region, rect::copy, rect::fill, rect::erase, rect::checksum]
   depends_on: [Core, CellBuffer]
   description: >-
     VT420 rectangular-area operations on a CellBuffer: DECCRA copy,
@@ -139,7 +139,7 @@
 
 - name: TermMode
   path: "include/TTyTk/TTyTk-TermMode.hpp"
-  exposes: [TermMode::set, TermMode::reset, TermMode::test, TermMode::save, TermMode::restore]
+  exposes: [Mode, AnsiMode, TermMode::set, TermMode::reset, TermMode::test, TermMode::save, TermMode::restore]
   depends_on: [Core, EscapeCodes]
   description: >-
     DEC private and ANSI mode state (DECSET/DECRST): alt screen, cursor
@@ -151,8 +151,7 @@
   exposes: [bufutil::diff, bufutil::dump_text, bufutil::dump_ansi, bufutil::compare]
   depends_on: [Core, CellBuffer, EscapeCodes]
   description: >-
-    Utilities over Cell
-Buffers: generating diffs between two buffers,
+    Utilities over cell buffers: generating diffs between two buffers,
     dumping to plain text or ANSI-formatted strings for logging/debug.
   examples: 'std::string s = bufutil::dump_ansi(buf);'
 
@@ -167,7 +166,7 @@ Buffers: generating diffs between two buffers,
 
 - name: CapTools
   path: "include/TTyTk/TTyTk-CapTools.hpp"
-  exposes: [caps::query, caps::query_async, caps::on_response, caps::Info]
+  exposes: [caps::query, caps::request, caps::query_async, caps::on_response, caps::Info]
   depends_on: [Core, Automaton, EscapeCodes]
   description: >-
     Terminal capability discovery via runtime queries: DA, DA2, DSR,
@@ -176,7 +175,7 @@ Buffers: generating diffs between two buffers,
 
 - name: InputProto
   path: "include/TTyTk/TTyTk-InputProto.hpp"
-  exposes: [input::Event, input::Key, input::Mouse, input::Paste, input::decode_seq]
+  exposes: [input::Event, input::Key, input::Mouse, input::Paste, input::decode_seq, input::encode_seq]
   depends_on: [Core, Automaton]
   description: >-
     Encoder/Decoder for modern input protocols: Kitty keyboard,
@@ -185,7 +184,7 @@ Buffers: generating diffs between two buffers,
 
 - name: KeyListener
   path: "include/TTyTk/TTyTk-KeyListener.hpp"
-  exposes: [KeyListener::on_key, KeyListener::on_raw, KeyListener::bind]
+  exposes: [KeyListener::on_key, KeyListener::on_raw, KeyListener::bind, KeyListener::dispatch, KeyListener::dispatch_raw, KeyListener::flush, KeyListener::reset]
   depends_on: [Core, InputProto]
   description: >-
     Keyboard event dispatcher. Higher-level binding of keys/chords to
@@ -194,7 +193,7 @@ Buffers: generating diffs between two buffers,
 
 - name: MouseListener
   path: "include/TTyTk/TTyTk-MouseListener.hpp"
-  exposes: [MouseListener::on_move, MouseListener::on_click, MouseListener::on_drag, MouseListener::hit_test]
+  exposes: [MouseListener::on_move, MouseListener::on_click, MouseListener::on_drag, MouseListener::on_release, MouseListener::hit_test, MouseListener::dispatch, MouseListener::set_region, MouseListener::click_count]
   depends_on: [Core, InputProto]
   description: >-
     Mouse event dispatcher with hit-testing against regions, click
@@ -239,8 +238,8 @@ Buffers: generating diffs between two buffers,
 
 - name: Selection
   path: "include/TTyTk/TTyTk-Selection.hpp"
-  exposes: [Selection::start, Selection::update, Selection::get_rects, Selection::to_text]
-  depends_on: [Core, CellBuffer, MouseListener]
+  exposes: [Selection::Mode, Selection::start, Selection::update, Selection::get_rects, Selection::to_text]
+  depends_on: [Core, CellBuffer]
   description: >-
     Text selection logic: click-drag to select, word/line snapping,
     block selection, and extracting text from selected regions.
@@ -248,7 +247,7 @@ Buffers: generating diffs between two buffers,
 
 - name: ClipboardTools
   path: "include/TTyTk/TTyTk-ClipboardTools.hpp"
-  exposes: [clipboard::set, clipboard::get, clipboard::clear, clipboard::request_osc52]
+  exposes: [clipboard::set, clipboard::get, clipboard::clear, clipboard::request_osc52, clipboard::set_osc52, clipboard::parse_osc52]
   depends_on: [Core, EscapeCodes, Automaton]
   description: >-
     System and terminal-integrated clipboard access. Prefers OSC 52
@@ -257,7 +256,7 @@ Buffers: generating diffs between two buffers,
 
 - name: ImageProto
   path: "include/TTyTk/TTyTk-ImageProto.hpp"
-  exposes: [image::Sixel, image::Kitty, image::ITerm2, image::render_to_seq]
+  exposes: [image::Sixel, image::Kitty, image::ITerm2, image::ITerm2::encode_file, image::render_to_seq]
   depends_on: [Core, ColorTools]
   description: >-
     Terminal graphics support: encoding pixel buffers into Sixel,
@@ -266,7 +265,7 @@ Buffers: generating diffs between two buffers,
 
 - name: OSCTools
   path: "include/TTyTk/TTyTk-OSCTools.hpp"
-  exposes: [osc::set_title, osc::hyperlink, osc::desktop_notify, osc::palette_query]
+  exposes: [osc::set_title, osc::hyperlink, osc::desktop_notify, osc::palette_query, osc::palette_set, osc::parse]
   depends_on: [Core, EscapeCodes]
   description: >-
     Builders and parsers for Operating System Commands: OSC 8 hyperlinks,
@@ -284,7 +283,7 @@ Buffers: generating diffs between two buffers,
 
 - name: PsuedoTerm # NOTE: typo — should be "PseudoTerm"
   path: "include/TTyTk/TTyTk-PsuedoTerm.hpp"
-  exposes: [PTY::fork, PTY::master_fd, PTY::resize, PTY::write, PTY::read]
+  exposes: [PTY::fork, PTY::master_fd, PTY::child_pid, PTY::wait, PTY::resize, PTY::write, PTY::read]
   depends_on: [Core, Winsize]
   description: >-
     PTY management (forkpty/openpty wrapper). Spawns shell processes,
@@ -339,7 +338,7 @@ Buffers: generating diffs between two buffers,
 - name: Winsize
   path: "include/TTyTk/TTyTk-Winsize.hpp"
   exposes: [winsize::get, winsize::set, winsize::on_change, winsize::Size]
-  depends_on: [Core]
+  depends_on: [Core, SignalTools]
   description: >-
     Terminal window size (TIOCGWINSZ) management. Queries rows, cols,
     and pixels; sets up SIGWINCH handlers.
@@ -347,7 +346,7 @@ Buffers: generating diffs between two buffers,
 
 - name: SignalTools
   path: "include/TTyTk/TTyTk-SignalTools.hpp"
-  exposes: [signals::on_sigwinch, signals::on_sigint, signals::block_all]
+  exposes: [signals::on_sigwinch, signals::on_sigint, signals::block_all, signals::notification_fd, signals::dispatch_pending]
   depends_on: [Core]
   description: >-
     Cross-platform signal handling: self-pipe trick or signalfd-based
@@ -365,7 +364,7 @@ Buffers: generating diffs between two buffers,
 
 - name: SerialPort
   path: "include/TTyTk/TTyTk-SerialPort.hpp"
-  exposes: [Serial::open, Serial::set_baud, Serial::set_params, Serial::is_hardware]
+  exposes: [Serial::open, Serial::set_baud, Serial::set_params, Serial::set_handshake, Serial::is_hardware]
   depends_on: [Core]
   description: >-
     Hardware terminal connectivity: baud rate, parity, stop bits,
@@ -374,7 +373,7 @@ Buffers: generating diffs between two buffers,
 
 - name: IPCTools
   path: "include/TTyTk/TTyTk-IPCTools.hpp"
-  exposes: [ipc::Channel, ipc::Message, ipc::listen, ipc::connect]
+  exposes: [ipc::Channel, ipc::Channel::accept, ipc::Channel::native_fd, ipc::Message, ipc::listen, ipc::connect]
   depends_on: [Core]
   description: >-
     Inter-process communication for TUI apps (e.g., client/server
@@ -383,7 +382,7 @@ Buffers: generating diffs between two buffers,
 
 - name: ServerNetUtils
   path: "include/TTyTk/TTyTk-ServerNetUtils.hpp"
-  exposes: [net::TcpServer, net::TlsServer, net::accept_terminal]
+  exposes: [net::TcpServer, net::TcpServer::port, net::TlsServer, net::accept_terminal]
   depends_on: [Core, IPCTools]
   description: >-
     Network server primitives for multi-user terminal apps (SSH-like
@@ -392,7 +391,7 @@ Buffers: generating diffs between two buffers,
 
 - name: P2PNetUtils
   path: "include/TTyTk/TTyTk-P2PNetUtils.hpp"
-  exposes: [p2p::Connection, p2p::Discovery, p2p::sync_buffer]
+  exposes: [p2p::Connection, p2p::Connection::receive, p2p::Discovery, p2p::sync_buffer]
   depends_on: [Core, IPCTools]
   description: >-
     Peer-to-peer terminal synchronization: experimental primitives
@@ -410,7 +409,7 @@ Buffers: generating diffs between two buffers,
 
 - name: RecordTools
   path: "include/TTyTk/TTyTk-RecordTools.hpp"
-  exposes: [Recorder::start, Recorder::stop, Recorder::save_asciicast]
+  exposes: [Recorder::start, Recorder::stop, Recorder::record_input, Recorder::record_output, Recorder::save_asciicast, Recorder::save_binary]
   depends_on: [Core, Automaton]
   description: >-
     Terminal session recording: captures raw input/output and saves
@@ -419,8 +418,8 @@ Buffers: generating diffs between two buffers,
 
 - name: Snapshot
   path: "include/TTyTk/TTyTk-Snapshot.hpp"
-  exposes: [snapshot::capture, snapshot::diff, snapshot::serialize]
-  depends_on: [Core, CellBuffer, BufferTools]
+  exposes: [snapshot::State, snapshot::capture, snapshot::diff, snapshot::serialize]
+  depends_on: [Core, CellBuffer]
   description: >-
     Golden-file testing: captures an immutable state of a CellBuffer
     for comparison against known-good baselines in CI.
@@ -438,7 +437,7 @@ Buffers: generating diffs between two buffers,
 - name: TermInfo
   path: "include/TTyTk/TTyTk-TermInfo.hpp"
   exposes: [terminfo::load, terminfo::load_from, terminfo::Entry, terminfo::Entry::flag, terminfo::Entry::num, terminfo::Entry::str, terminfo::tparm, terminfo::search_paths]
-  depends_on: [Core, EscapeCodes]
+  depends_on: [Core]
   description: >-
     Parser for compiled terminfo databases. Reads both legacy (magic
     0432, 16-bit) and extended-number (magic 01036, 32-bit) formats,
@@ -458,7 +457,7 @@ Buffers: generating diffs between two buffers,
 - name: TermCap
   path: "include/TTyTk/TTyTk-TermCap.hpp"
   exposes: [termcap::load, termcap::load_from, termcap::Entry, termcap::Entry::flag, termcap::Entry::num, termcap::Entry::str, termcap::tgoto, termcap::from_terminfo]
-  depends_on: [Core, EscapeCodes, TermInfo]
+  depends_on: [Core, TermInfo]
   description: >-
     Parser for the legacy /etc/termcap text database and $TERMCAP
     environment entries. Handles the two-letter capability codes,
@@ -473,4 +472,3 @@ Buffers: generating diffs between two buffers,
     auto cm = e.str("cm");
     auto seq = termcap::tgoto(cm, 10, 5);   // note: col, row order
     auto e2 = termcap::from_terminfo(terminfo::load("xterm"));
-

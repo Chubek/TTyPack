@@ -2,8 +2,10 @@
 
 #include <TTyUtils/TTyUtils-NetLink.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ttyutils::roam {
@@ -27,8 +29,7 @@ private:
     std::string pending_;
 };
 
-// NOTE(agent): The manifest references TTyTk::Screen, which is absent. Client
-// and Server therefore exchange opaque state frames without a screen type.
+/// Local roaming state association only; no authentication or UDP exchange.
 class Client {
 public:
     explicit Client(net::Addr server = {}) : server_(std::move(server)) {}
@@ -40,6 +41,7 @@ private:
     StateSync* sync_{};
 };
 
+/// Local server-side state association, without a network listener.
 class Server {
 public:
     void attach(StateSync& sync) { sync_ = &sync; }

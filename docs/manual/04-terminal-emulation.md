@@ -25,19 +25,26 @@ mode state around temporary application behavior.
 Use terminfo when available for compiled capability data; use termcap for
 legacy consumers or the explicit bridge. `CapTools` can issue runtime
 queries such as DA, DSR, and DECRQSS when a database entry is insufficient.
+The terminfo loader supports directory trees, not hashed databases.
+Termcap preserves padding directives without timing the output.
+Capability probes leave transport and response delivery to the caller.
 
 ## Virtual terminals
 
 `VirtTools` is the headless terminal emulator path:
 
 ```cpp
-ttytk::VirtualTerm terminal({80, 24});
+ttytk::VirtualTerm terminal{24, 80};  // rows, columns
 terminal.input(output_bytes);
 auto& screen = terminal.screen();
 ```
 
 The virtual terminal applies parser events to a `CellBuffer`, making it useful
 for tests, log processors, recording playback, and remote-session servers.
+It implements a VT/ANSI subset, including cursor, erase, scroll, rendition,
+and alternate-screen operations. It does not emulate every xterm extension
+or answer terminal queries. `output()` is the raw input transcript; use
+`screen()` to read the rendered cell state.
 `Terminal` in TTyUtils builds the interactive widget and PTY lifecycle on top
 of the same idea.
 
@@ -58,6 +65,8 @@ notification protocol.
 ## Recording and automation
 
 `RecordTools` captures terminal streams for asciicast or binary playback.
-`PuppetTools` synthesizes key and mouse input and can wait for text in a
-virtual screen. `Fuzz` generates valid and invalid escape streams for parser
+Use binary recording when exact byte preservation matters; asciicast
+encodes text and substitutes malformed UTF-8 in each event.
+`PuppetTools` synthesizes key and mouse input and can wait for text in its
+print transcript. `Fuzz` generates valid and invalid escape streams for parser
 and renderer stress tests.

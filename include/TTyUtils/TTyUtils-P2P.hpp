@@ -16,8 +16,10 @@ struct PeerId {
 
 class Channel {
 public:
+    /// Buffers local frames only. No encrypted peer connection is available.
     void send(std::string frame) { frames_.push_back(std::move(frame)); }
     [[nodiscard]] auto frames() const noexcept -> const std::vector<std::string>& { return frames_; }
+    [[nodiscard]] auto connected() const noexcept -> bool { return false; }
 
 private:
     std::vector<std::string> frames_;
@@ -25,7 +27,12 @@ private:
 
 class Discovery {
 public:
-    void announce(PeerId peer) { peers_.push_back(std::move(peer)); }
+    /// Record a locally supplied peer identity once; no network discovery.
+    void announce(PeerId peer) {
+        if (peer.value.empty()) return;
+        for (const auto& existing : peers_) if (peer == existing) return;
+        peers_.push_back(std::move(peer));
+    }
     [[nodiscard]] auto peers() const noexcept -> const std::vector<PeerId>& { return peers_; }
 
 private:

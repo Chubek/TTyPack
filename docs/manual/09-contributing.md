@@ -26,8 +26,9 @@ Every header must compile on its own:
 ```sh
 CXX=${CXX:-g++}
 for header in include/TTyTk/*.hpp include/TTyUtils/*.hpp include/*.hpp; do
-    "$CXX" -std=c++20 -Wall -Wextra -Wpedantic -Werror -Iinclude \
-        -fsyntax-only -x c++ "$header" || exit 1
+    printf '#include <%s>\n' "${header#include/}" |
+        "$CXX" -std=c++20 -Wall -Wextra -Wpedantic -Werror -Iinclude \
+            -fsyntax-only -x c++ - || exit 1
 done
 ```
 

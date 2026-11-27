@@ -7,10 +7,12 @@
 
 namespace ttytk::flow {
 
+/** Bound the number of bytes sent but not yet acknowledged. */
 class Throttle {
 public:
     explicit Throttle(const std::size_t capacity = 65536) : capacity_(capacity) {}
 
+    /** Try to reserve capacity without blocking; false means retry later. */
     [[nodiscard]] inline auto wait_for_capacity(const std::size_t bytes) noexcept
         -> bool {
         if (bytes > capacity_ - used_) return false;
@@ -27,6 +29,7 @@ private:
     std::size_t used_{};
 };
 
+/** Track queued bytes and report when they reach the high watermark. */
 class Backpressure {
 public:
     explicit Backpressure(const std::size_t high_watermark = 65536)
@@ -51,6 +54,7 @@ private:
     std::size_t pending_{};
 };
 
+/** Track the transmission state controlled by VT100 DC1 and DC3. */
 class XonXoff {
 public:
     inline void feed(const unsigned char byte) noexcept {

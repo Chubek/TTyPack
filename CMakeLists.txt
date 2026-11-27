@@ -9,6 +9,10 @@ project(
 
 include(CTest)
 include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+
+set(THREADS_PREFER_PTHREAD_FLAG TRUE)
+find_package(Threads REQUIRED)
 
 option(
     TTYPACK_BUILD_TESTS
@@ -25,6 +29,7 @@ add_library(TTyTk INTERFACE)
 add_library(TTyPack::TTyTk ALIAS TTyTk)
 
 target_compile_features(TTyTk INTERFACE cxx_std_20)
+target_link_libraries(TTyTk INTERFACE Threads::Threads)
 target_include_directories(
     TTyTk
     INTERFACE
@@ -72,6 +77,7 @@ if(TTYPACK_BUILD_TESTS)
                 -Wall
                 -Wextra
                 -Wpedantic
+                -UNDEBUG
         )
 
         if(test_name MATCHES "^TTyUtils-")
@@ -112,5 +118,23 @@ install(
     EXPORT TTyPackTargets
     FILE TTyPackTargets.cmake
     NAMESPACE TTyPack::
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/TTyPack"
+)
+
+configure_package_config_file(
+    cmake/TTyPackConfig.cmake.in
+    "${CMAKE_CURRENT_BINARY_DIR}/TTyPackConfig.cmake"
+    INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/TTyPack"
+)
+write_basic_package_version_file(
+    "${CMAKE_CURRENT_BINARY_DIR}/TTyPackConfigVersion.cmake"
+    VERSION "${PROJECT_VERSION}"
+    COMPATIBILITY SameMinorVersion
+    ARCH_INDEPENDENT
+)
+install(
+    FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/TTyPackConfig.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/TTyPackConfigVersion.cmake"
     DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/TTyPack"
 )

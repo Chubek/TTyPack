@@ -5,11 +5,11 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace ttyutils::ssh {
 
-// NOTE(agent): No third-party crypto/TLS dependency is permitted. Session and
-// SFTP expose transport-neutral handles and do not claim encrypted handshakes.
+/// SSH-facing types. No SSH handshake or authentication backend is provided.
 struct Auth {
     std::string user{};
     std::string password{};
@@ -20,8 +20,9 @@ struct Auth {
 
 class Channel {
 public:
-    explicit Channel(net::Link link = {}) : link_(std::move(link)) {}
-    [[nodiscard]] auto write(const std::string_view data) -> bool { return link_.write(data); }
+    /// Raw stream adoption is not a substitute for a negotiated SSH channel.
+    explicit Channel(net::Link = {}) {}
+    [[nodiscard]] auto write(std::string_view) const noexcept -> bool { return false; }
     [[nodiscard]] auto link() noexcept -> net::Link& { return link_; }
 
 private:
@@ -30,11 +31,15 @@ private:
 
 class KnownHosts {
 public:
-    void add(std::string host) { hosts_ += std::move(host) + "\n"; }
-    [[nodiscard]] auto contains(const std::string_view host) const -> bool { return hosts_.find(host) != std::string::npos; }
+    /// Record an exact name; this does not verify a host key.
+    void add(std::string host) { if (!host.empty() && !contains(host)) hosts_.push_back(std::move(host)); }
+    [[nodiscard]] auto contains(const std::string_view host) const -> bool {
+        for (const auto& entry : hosts_) if (entry == host) return true;
+        return false;
+    }
 
 private:
-    std::string hosts_;
+    std::vector<std::string> hosts_;
 };
 
 class Sftp {
@@ -54,13 +59,13 @@ public:
 class Session {
 public:
     explicit Session(net::Link link = {}) : link_(std::move(link)) {}
-    [[nodiscard]] auto auth(const Auth& auth) -> bool { authenticated_ = !auth.user.empty(); return authenticated_; }
-    [[nodiscard]] auto open_channel() -> Channel { return Channel{std::move(link_)}; }
-    [[nodiscard]] auto authenticated() const noexcept -> bool { return authenticated_; }
+    /// Fail closed rather than sending credentials over the raw transport.
+    [[nodiscard]] auto auth(const Auth&) noexcept -> bool { return false; }
+    [[nodiscard]] auto open_channel() -> Channel { return Channel{}; }
+    [[nodiscard]] auto authenticated() const noexcept -> bool { return false; }
 
 private:
     net::Link link_;
-    bool authenticated_{};
 };
 
 }  // namespace ttyutils::ssh
