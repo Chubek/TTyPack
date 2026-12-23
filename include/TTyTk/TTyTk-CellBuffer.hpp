@@ -68,6 +68,28 @@ public:
         }
     }
 
+    /** Shift cells in [column, columns), keeping wide glyphs atomic.
+     * Positive amount inserts blank cells, negative amount deletes cells.
+     */
+    void shift_columns(std::size_t row, std::size_t column, int amount, Cell blank = {}) {
+        if (row >= rows_ || column >= columns_ || !amount) return;
+        blank.grapheme = " "; blank.continuation = false;
+        const auto magnitude = amount < 0 ? 0U - static_cast<unsigned>(amount) : static_cast<unsigned>(amount);
+        const auto count = std::min(columns_ - column, static_cast<std::size_t>(magnitude));
+        std::vector<Cell> original;
+        original.reserve(columns_);
+        for (std::size_t i = 0; i < columns_; ++i) original.push_back(at(row, i));
+        for (std::size_t i = column; i < columns_; ++i) put(row, i, blank);
+        for (std::size_t i = amount > 0 ? column : column + count; i < columns_; ++i) {
+            if (original[i].continuation) continue;
+            const auto target = amount > 0 ? i + count : i - count;
+            if (target >= columns_) break;
+            const auto width = glyph_width(original[i].grapheme);
+            if (width == 2 && target + 1 >= columns_) continue;
+            put(row, target, original[i]);
+        }
+    }
+
     /** @brief Preserve the intersecting region, dropping a wide glyph cut by the edge. */
     inline void resize(const std::size_t rows, const std::size_t columns) {
         std::vector<Cell> resized;

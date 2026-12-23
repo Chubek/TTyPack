@@ -3,6 +3,10 @@
 #include <TTyUtils/TTyUtils-EventLoop.hpp>
 
 #include <algorithm>
+#include <chrono>
+#include <climits>
+#include <memory>
+#include <poll.h>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -18,6 +22,13 @@
 #include <unistd.h>
 #include <utility>
 #include <vector>
+
+#ifdef TTYPACK_WITH_TLS
+#include <openssl/ssl.h>
+#include <openssl/err.h>
+#include <openssl/x509v3.h>
+#include <arpa/inet.h>
+#endif
 
 namespace ttyutils::net {
 
@@ -266,8 +277,323 @@ private:
     int fd_{-1};
 };
 
-/// Prerequisite marker; no TLS backend is provided.
-struct TlsContext { bool enabled{}; };
+// All secure backends are compile-time opt-in. Mixing feature macros between
+// translation units in one program is unsupported.
+inline constexpr bool tls_available =
+#ifdef TTYPACK_WITH_TLS
+    true;
+#else
+    false;
+#endif
+
+namespace detail {
+using Clock = std::chrono::steady_clock;
+using Timeout = std::chrono::milliseconds;
+inline auto deadline(Timeout timeout) -> Clock::time_point {
+    const auto now = Clock::now();
+    const auto room = std::chrono::duration_cast<Timeout>(Clock::time_point::max() - now);
+    return now + std::clamp(timeout, Timeout::zero(), room);
+}
+inline auto wait_fd(int fd, short events, Clock::time_point end) -> bool {
+    for (;;) {
+        if (Clock::now() >= end) { errno = ETIMEDOUT; return false; }
+        const auto remaining = std::chrono::ceil<Timeout>(end - Clock::now()).count();
+        ::pollfd pfd{fd, events, 0};
+        const auto n = ::poll(&pfd, 1, static_cast<int>(std::clamp<decltype(remaining)>(remaining, 0, INT_MAX)));
+        if (n > 0) return (pfd.revents & (events | POLLHUP | POLLERR)) != 0;
+        if (n == 0) { errno = ETIMEDOUT; return false; }
+        if (errno != EINTR) return false;
+        if (Clock::now() >= end) { errno = ETIMEDOUT; return false; }
+    }
+}
+inline auto no_nul(std::string_view value) -> bool {
+    return value.find('\0') == std::string_view::npos;
+}
+#ifdef TTYPACK_WITH_TLS
+// Use a socket BIO with nonblocking, SIGPIPE-suppressed writes. SSL owns
+// the BIO; Link owns the actual descriptor.
+inline auto socket_bio_method() -> BIO_METHOD* {
+    struct Method {
+        BIO_METHOD* value = BIO_meth_new(BIO_TYPE_SOURCE_SINK | BIO_get_new_index(), "TTyPack socket");
+        Method() {
+            if (!value) return;
+            if (!BIO_meth_set_write(value, [](BIO* b, const char* data, int size) -> int {
+                    BIO_clear_retry_flags(b);
+                    if (size <= 0) return 0;
+                    const int fd = static_cast<int>(reinterpret_cast<std::intptr_t>(BIO_get_data(b))) - 1;
+#ifdef MSG_NOSIGNAL
+                    constexpr int flags = MSG_NOSIGNAL;
+#else
+                    constexpr int flags = 0;
+#endif
+                    ssize_t count;
+                    do { count = ::send(fd, data, static_cast<std::size_t>(size), flags); }
+                    while (count < 0 && errno == EINTR);
+                    if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) BIO_set_retry_write(b);
+                    return static_cast<int>(count);
+                }) || !BIO_meth_set_read(value, [](BIO* b, char* data, int size) -> int {
+                    BIO_clear_retry_flags(b);
+                    if (size <= 0) return 0;
+                    const int fd = static_cast<int>(reinterpret_cast<std::intptr_t>(BIO_get_data(b))) - 1;
+                    ssize_t count;
+                    do { count = ::recv(fd, data, static_cast<std::size_t>(size), 0); }
+                    while (count < 0 && errno == EINTR);
+                    if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) BIO_set_retry_read(b);
+                    return static_cast<int>(count);
+                }) || !BIO_meth_set_ctrl(value, [](BIO*, int command, long, void*) -> long {
+                    return command == BIO_CTRL_FLUSH ? 1L : 0L;
+                })) { BIO_meth_free(value); value = nullptr; }
+        }
+        ~Method() { BIO_meth_free(value); }
+    };
+    // A global TlsStream may outlive this function's first call.
+    static const Method* method = new Method;
+    return method->value;
+}
+#endif
+} // namespace detail
+
+/// Shared TLS configuration. A client always authenticates the peer; servers
+/// may additionally require a client certificate. No insecure verification mode.
+class TlsContext {
+public:
+    bool enabled{}; // compatibility marker; valid() checks the actual context
+    [[nodiscard]] auto valid() const noexcept -> bool {
+#ifdef TTYPACK_WITH_TLS
+        return static_cast<bool>(context_);
+#else
+        return false;
+#endif
+    }
+    [[nodiscard]] auto is_server() const noexcept -> bool { return server_; }
+
+    [[nodiscard]] static auto client(std::string_view ca_file = {},
+                                    std::string_view certificate = {},
+                                    std::string_view private_key = {}) -> TlsContext {
+        return create(false, ca_file, certificate, private_key);
+    }
+    [[nodiscard]] static auto server(std::string_view certificate, std::string_view private_key,
+                                    std::string_view client_ca = {}) -> TlsContext {
+        return create(true, client_ca, certificate, private_key);
+    }
+
+private:
+    friend class TlsStream;
+    static auto create(bool server, std::string_view ca, std::string_view cert,
+                       std::string_view key) -> TlsContext {
+        TlsContext result;
+#ifdef TTYPACK_WITH_TLS
+        if (!detail::no_nul(ca) || !detail::no_nul(cert) || !detail::no_nul(key) ||
+            cert.empty() != key.empty() || (server && cert.empty())) return result;
+        result.context_.reset(SSL_CTX_new(server ? TLS_server_method() : TLS_client_method()), SSL_CTX_free);
+        auto* ctx = result.context_.get();
+        if (!ctx || SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION) != 1) return {};
+        // Disable compression, obsolete renegotiation and session tickets (no
+        // sharing credentials or early data in resumed sessions).
+        SSL_CTX_set_options(ctx, SSL_OP_NO_COMPRESSION | SSL_OP_NO_RENEGOTIATION | SSL_OP_NO_TICKET);
+        SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
+        if (SSL_CTX_set_num_tickets(ctx, 0) != 1) return {};
+        if (!cert.empty() &&
+            (SSL_CTX_use_certificate_chain_file(ctx, std::string(cert).c_str()) != 1 ||
+             SSL_CTX_use_PrivateKey_file(ctx, std::string(key).c_str(), SSL_FILETYPE_PEM) != 1 ||
+             SSL_CTX_check_private_key(ctx) != 1)) return {};
+        if (!server || !ca.empty()) {
+            if ((ca.empty() ? SSL_CTX_set_default_verify_paths(ctx) :
+                SSL_CTX_load_verify_locations(ctx, std::string(ca).c_str(), nullptr)) != 1) return {};
+            SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER | (server ? SSL_VERIFY_FAIL_IF_NO_PEER_CERT : 0), nullptr);
+        }
+        result.enabled = true;
+        result.server_ = server;
+#else
+        (void)server; (void)ca; (void)cert; (void)key;
+#endif
+        return result;
+    }
+    bool server_{};
+#ifdef TTYPACK_WITH_TLS
+    std::shared_ptr<SSL_CTX> context_;
+#endif
+};
+
+/// Owning encrypted byte stream. Synchronous operations have a bounded
+/// handshake/I/O deadline; use a worker thread instead of a UI event callback.
+/// One thread at a time may operate on a stream.
+class TlsStream {
+public:
+    using Timeout = detail::Timeout;
+    static constexpr Timeout default_timeout{10000};
+    TlsStream() = default;
+    TlsStream(const TlsStream&) = delete;
+    auto operator=(const TlsStream&) -> TlsStream& = delete;
+    TlsStream(TlsStream&&) noexcept = default;
+    auto operator=(TlsStream&& other) noexcept -> TlsStream& {
+        if (this != &other) {
+            close();
+            link_ = std::move(other.link_);
+#ifdef TTYPACK_WITH_TLS
+            ssl_ = std::move(other.ssl_);
+#endif
+        }
+        return *this;
+    }
+    [[nodiscard]] static auto connect(const TlsContext& context, const Addr& addr,
+                                     std::string_view identity, Timeout timeout = default_timeout)
+        -> std::optional<TlsStream> {
+        if (!context.valid() || context.is_server() || identity.empty()) return std::nullopt;
+        auto link = Link::connect(addr);
+        return link ? client(context, std::move(*link), identity, timeout) : std::nullopt;
+    }
+    [[nodiscard]] static auto client(const TlsContext& context, Link link, std::string_view identity,
+                                    Timeout timeout = default_timeout) -> std::optional<TlsStream> {
+        if (context.is_server() || identity.empty() || !detail::no_nul(identity)) return std::nullopt;
+        return establish(context, std::move(link), identity, timeout);
+    }
+    [[nodiscard]] static auto accept(const TlsContext& context, Link link,
+                                    Timeout timeout = default_timeout) -> std::optional<TlsStream> {
+        if (!context.is_server()) return std::nullopt;
+        return establish(context, std::move(link), {}, timeout);
+    }
+    [[nodiscard]] auto connected() const noexcept -> bool {
+#ifdef TTYPACK_WITH_TLS
+        return ssl_ && link_.fd() >= 0;
+#else
+        return false;
+#endif
+    }
+    [[nodiscard]] auto fd() const noexcept -> int { return connected() ? link_.fd() : -1; }
+    [[nodiscard]] auto protocol() const -> std::string {
+#ifdef TTYPACK_WITH_TLS
+        if (connected()) return SSL_get_version(ssl_.get());
+#endif
+        return {};
+    }
+    [[nodiscard]] auto read(void* buffer, std::size_t size, Timeout timeout = default_timeout)
+        -> std::optional<std::size_t> {
+#ifdef TTYPACK_WITH_TLS
+        if (!connected() || (!buffer && size)) return std::nullopt;
+        if (!size) return 0;
+        const auto end = detail::deadline(timeout);
+        for (;;) {
+            std::size_t count{};
+            ERR_clear_error();
+            const auto code = SSL_read_ex(ssl_.get(), buffer, size, &count);
+            if (code == 1) return count;
+            const auto error = SSL_get_error(ssl_.get(), code);
+            if (error == SSL_ERROR_ZERO_RETURN) { close(); return 0; }
+            if (!retry(error, end)) { close(); return std::nullopt; }
+        }
+#else
+        (void)buffer; (void)size; (void)timeout; return std::nullopt;
+#endif
+    }
+    [[nodiscard]] auto read_exact(void* buffer, std::size_t size, Timeout timeout = default_timeout) -> bool {
+        if (!connected() || (!buffer && size)) return false;
+        const auto end = detail::deadline(timeout);
+        auto* bytes = static_cast<char*>(buffer);
+        while (size) {
+            const auto count = read(bytes, size, std::chrono::ceil<Timeout>(end - detail::Clock::now()));
+            if (!count || !*count) { close(); return false; }
+            bytes += *count; size -= *count;
+            if (size && detail::Clock::now() >= end) { close(); return false; }
+        }
+        return true;
+    }
+    [[nodiscard]] auto write(std::string_view data, Timeout timeout = default_timeout) -> bool {
+#ifdef TTYPACK_WITH_TLS
+        if (!connected()) return false;
+        const auto end = detail::deadline(timeout);
+        while (!data.empty()) {
+            std::size_t count{};
+            ERR_clear_error();
+            const auto code = SSL_write_ex(ssl_.get(), data.data(), data.size(), &count);
+            if (code == 1 && count) {
+                data.remove_prefix(count);
+                if (!data.empty() && detail::Clock::now() >= end) { close(); return false; }
+            }
+            else if (!retry(SSL_get_error(ssl_.get(), code), end)) { close(); return false; }
+        }
+        return true;
+#else
+        (void)data; (void)timeout; return false;
+#endif
+    }
+    /// Send close_notify. A timeout or transport failure aborts the connection.
+    [[nodiscard]] auto shutdown(Timeout timeout = default_timeout) -> bool {
+#ifdef TTYPACK_WITH_TLS
+        if (!connected()) return false;
+        const auto end = detail::deadline(timeout);
+        for (;;) {
+            ERR_clear_error();
+            const int result = SSL_shutdown(ssl_.get());
+            if (result == 1) { close(); return true; }
+            if (result == 0 && detail::Clock::now() < end) continue;
+            if (result == 0) break;
+            if (!retry(SSL_get_error(ssl_.get(), result), end)) break;
+        }
+#else
+        (void)timeout;
+#endif
+        close(); return false;
+    }
+    void close() noexcept {
+#ifdef TTYPACK_WITH_TLS
+        ssl_.reset();
+#endif
+        link_.close();
+    }
+
+private:
+    static auto establish(const TlsContext& context, Link link, std::string_view identity,
+                          Timeout timeout) -> std::optional<TlsStream> {
+#ifdef TTYPACK_WITH_TLS
+        if (!context.valid() || link.fd() < 0 || link.pending_bytes()) return std::nullopt;
+        TlsStream stream;
+        stream.link_ = std::move(link);
+        stream.ssl_.reset(SSL_new(context.context_.get()));
+        if (!stream.ssl_ || !detail::socket_bio_method()) return std::nullopt;
+        auto* bio = BIO_new(detail::socket_bio_method());
+        if (!bio) return std::nullopt;
+        BIO_set_data(bio, reinterpret_cast<void*>(static_cast<std::intptr_t>(stream.link_.fd()) + 1));
+        BIO_set_init(bio, 1);
+        SSL_set_bio(stream.ssl_.get(), bio, bio);
+        if (!context.is_server()) {
+            const std::string host(identity);
+            unsigned char ip[16];
+            if (::inet_pton(AF_INET, host.c_str(), ip) == 1 || ::inet_pton(AF_INET6, host.c_str(), ip) == 1) {
+                if (X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(stream.ssl_.get()), host.c_str()) != 1)
+                    return std::nullopt;
+            } else {
+                SSL_set_hostflags(stream.ssl_.get(), X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
+                if (SSL_set_tlsext_host_name(stream.ssl_.get(), host.c_str()) != 1 ||
+                    SSL_set1_host(stream.ssl_.get(), host.c_str()) != 1) return std::nullopt;
+            }
+        }
+        const auto end = detail::deadline(timeout);
+        for (;;) {
+            ERR_clear_error();
+            const int code = context.is_server() ? SSL_accept(stream.ssl_.get()) : SSL_connect(stream.ssl_.get());
+            if (code == 1) break;
+            if (!stream.retry(SSL_get_error(stream.ssl_.get(), code), end)) return std::nullopt;
+        }
+        if (SSL_get_verify_result(stream.ssl_.get()) != X509_V_OK) return std::nullopt;
+        return stream;
+#else
+        (void)context; (void)link; (void)identity; (void)timeout; return std::nullopt;
+#endif
+    }
+#ifdef TTYPACK_WITH_TLS
+    auto retry(int error, detail::Clock::time_point end) -> bool {
+        if (error == SSL_ERROR_WANT_READ) return detail::wait_fd(link_.fd(), POLLIN, end);
+        if (error == SSL_ERROR_WANT_WRITE) return detail::wait_fd(link_.fd(), POLLOUT, end);
+        return false;
+    }
+#endif
+    Link link_;
+#ifdef TTYPACK_WITH_TLS
+    struct Deleter { void operator()(SSL* ssl) const noexcept { SSL_free(ssl); } };
+    std::unique_ptr<SSL, Deleter> ssl_;
+#endif
+};
 
 class Resolver {
 public:

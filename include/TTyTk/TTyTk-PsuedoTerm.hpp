@@ -54,7 +54,8 @@ public:
      * The caller is responsible for reaping the child with wait() or waitpid().
      */
     [[nodiscard]] static inline auto fork(const std::string& program,
-                                          const std::vector<std::string>& arguments)
+                                          const std::vector<std::string>& arguments,
+                                          std::optional<winsize::Size> initial_size = std::nullopt)
         -> Result<PTY> {
         if (program.empty() || program.find('\0') != std::string::npos) {
             return Error{EINVAL, "invalid PTY program name"};
@@ -105,6 +106,10 @@ public:
             return Error{error_number, std::strerror(error_number)};
         }
 
+        if (initial_size) {
+            auto result = winsize::set(master, *initial_size);
+            if (!result) { (void)::close(master); return result.error(); }
+        }
         char slave_name[256]{};
 #if defined(TTYTK_PLATFORM_LINUX)
         const int name_error = ::ptsname_r(master, slave_name, sizeof(slave_name));

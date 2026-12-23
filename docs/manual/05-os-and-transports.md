@@ -68,3 +68,94 @@ operation and descriptor flags. TTyUtils owns coroutine awaitables and
 scheduling in `EventLoop`. A TTyTk caller can use another scheduler by polling
 non-blocking descriptors and passing completed input to the same parser or
 state object.
+
+
+## TLS and SSH
+
+With `TTYPACK_WITH_TLS`, use `net::TlsContext::client(ca_file)` to load a
+private CA (omit the argument for the platform trust store). Use
+`TlsContext::server(certificate_chain, private_key)` to serve TLS; passing
+a client CA additionally requires a verified client certificate. TLS 1.2+
+and host/IP verification are mandatory for clients. There is no plaintext
+fallback.
+
+```cpp
+auto ctx = net::TlsContext::client("trusted-ca.pem");
+auto stream = net::TlsStream::connect(ctx, {"127.0.0.1", 443}, "service.example");
+if (stream) {
+    (void)stream->write("hello");
+}
+```
+
+With `TTYPACK_WITH_SSH`, verify a pinned SHA256 fingerprint or an explicitly
+supplied OpenSSH known_hosts file before sending credentials. A name-only
+entry never establishes trust. Known_hosts CA/revocation markers are
+rejected rather than silently ignored. For TOFU, negotiate with
+`Session::handshake`, show `host_key_sha256()` to the operator, and pin the
+independently verified fingerprint before calling `verify` and `auth`.
+
+```cpp
+ssh::KnownHosts known;
+known.file("/home/user/.ssh/known_hosts");
+if (auto s = ssh::Session::connect({"server.example", 22}, known)) {
+    if (s->auth(ssh::Auth::key_file("user", "/home/user/.ssh/id_ed25519"))) {
+        auto ch = s->open_pty();
+        if (ch.connected()) (void)ch.resize(100, 30);
+        auto files = s->sftp();
+        auto info = files.stat("/home/user/report.txt");
+    }
+}
+```
+
+Channel requests, SFTP and TLS I/O are synchronous with library/transport
+timeouts; run them off the event-loop thread and serialize operations on a
+shared SSH session or TLS connection. DNS and TCP connect use the ordinary
+synchronous Link API. Channels support exec, shell, subsystems and direct
+TCP forwarding; `listen_forward` requests a remote bind. Application
+code must relay the returned channels. No SSH server or OpenSSH host
+certificate/CA validation is implemented.
+
+## Authenticated session sharing
+
+Sharing uses the TTS1 protocol over verified TLS (not a Noise-compatible
+P2P wire protocol). Host and guest explicitly select an endpoint and trust
+configuration. The host generates a one-time 256-bit bearer invitation,
+stores its digest, limits its lifetime, and chooses read-only or read-write
+permission. A stolen unused invitation grants the same capability, so
+deliver it privately. Use client certificates as an additional gate when
+required.
+
+```cpp
+share::Host host;
+auto server = net::TlsContext::server("server.pem", "server.key");
+if (host.listen({"127.0.0.1", 9000}, server)) {
+    auto invitation = host.invite(share::Permissions::ReadOnly);
+}
+```
+
+After securely sending the invitation out of band, the guest calls
+`Guest::join(address, client_context, server_identity, invitation)`.
+The host calls `accept()` when its listener is readable and retains each
+authenticated `Peer`. Use `Peer::output` to transmit terminal bytes (for
+example from `Terminal::on_output`), and `Guest::pump` to feed an emulator.
+For read-write peers `Peer::apply(terminal)` accepts validated input or
+resize events. The host never creates a shell from an invitation.
+Close a Peer to revoke an active connection; Host::revoke invalidates an
+unused invitation. Read-only peers sending input are disconnected server-side.
+
+The caller owns session selection, initial screen synchronization, fan-out
+queues, threading, rate limiting, connection teardown, and guest presentation.
+Never expose a terminal with secrets to an untrusted guest. This is a library,
+not a turnkey public daemon, NAT traversal or roaming service.
+
+## Integration tests
+
+`TTyUtils-SecureTransport` uses temporary test certificates via
+`TTYPACK_TEST_TLS_CERT` and `TTYPACK_TEST_TLS_KEY`. It tests direct TLS and
+the sharing protocol. `TTyUtils-SSHIntegration` uses an explicitly supplied
+local test SSH server through the environment variables
+`TTYPACK_TEST_SSH_PORT`, `TTYPACK_TEST_SSH_USER`, `TTYPACK_TEST_SSH_KEY`,
+`TTYPACK_TEST_SSH_KNOWN_HOSTS`, and `TTYPACK_TEST_SFTP_FILE` (an unused
+remote pathname). Set `TTYPACK_TEST_SSH_FORWARD=1` when TCP forwarding is permitted. Set `TTYPACK_TEST_SSH_PTY=1` for a server permitted to
+create PTY login sessions. These tests skip with status 77 when the required
+fixture is absent. Never use production keys or paths for fixtures.

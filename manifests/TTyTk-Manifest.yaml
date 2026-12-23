@@ -94,7 +94,7 @@
 
 - name: CellBuffer
   path: "include/TTyTk/TTyTk-CellBuffer.hpp"
-  exposes: [Cell, CellAttribute, CellBuffer::at, CellBuffer::put, CellBuffer::resize, CellBuffer::scroll, CellBuffer::clear]
+  exposes: [Cell, CellAttribute, CellBuffer::at, CellBuffer::put, CellBuffer::resize, CellBuffer::scroll, CellBuffer::shift_columns, CellBuffer::clear]
   depends_on: [Core, CharWidth, Grampheme, ColorTools]
   description: >-
     2D grid of terminal cells holding grapheme, attributes, and colors.
@@ -287,7 +287,7 @@
   depends_on: [Core, Winsize]
   description: >-
     PTY management (forkpty/openpty wrapper). Spawns shell processes,
-    handles master/slave side of the terminal device.
+    handles master/slave side of the terminal device and optional initial window size before exec.
   examples: 'PTY p = PTY::fork("/bin/bash", {"--login"});'
 
 - name: JobControl
@@ -310,11 +310,13 @@
 
 - name: VirtTools
   path: "include/TTyTk/TTyTk-VirtTools.hpp"
-  exposes: [VirtualTerm::input, VirtualTerm::output, VirtualTerm::screen]
-  depends_on: [Core, Automaton, CellBuffer, TermMode]
+  exposes: [VirtualTerm::input, VirtualTerm::output, VirtualTerm::screen, VirtualTerm::reset, VirtualTerm::transcript_limit, VirtualTerm::cursor_row, VirtualTerm::cursor_column, VirtualTerm::modes, VirtualTerm::cursor_style, VirtualTerm::application_keypad, VirtualTerm::alternate_screen, VirtualTerm::on_response, VirtualTerm::on_osc, VirtualTerm::on_dcs, VirtualTerm::on_scrollback, VirtualTerm::on_clear_history, VirtualTerm::on_bell]
+  depends_on: [Core, Automaton, CellBuffer, TermMode, Tabstops, Encoding, Grampheme]
   description: >-
-    Virtual terminal emulator. Pipes raw escape sequences into a
-    CellBuffer; essentially a "software terminal" for headless usage.
+    Shared streaming VT/ANSI engine, with cell and line editing, graphemes,
+    alternate screens, margins, tabs, character-set selection, rendition and
+    device/status replies. Exposes OSC and DCS events for host policy.
+    Transcript storage is bounded and configurable.
   examples: 'vt.input(raw_bytes); draw(vt.screen());'
 
 - name: EmbedTools

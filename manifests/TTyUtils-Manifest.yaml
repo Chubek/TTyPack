@@ -560,13 +560,14 @@
 
 - name: NetLink
   path: "include/TTyUtils/TTyUtils-NetLink.hpp"
-  exposes: [net::Link, net::Listener, net::Addr, net::TlsContext, net::Resolver]
+  exposes: [net::Link, net::Listener, net::Addr, net::TlsContext, net::TlsStream, net::tls_available, net::Resolver]
   depends_on: [EventLoop, TTyTk::Core]
   description: >-
     TCP and Unix socket transport. Resolution and connection setup
     are synchronous; connected links support non-blocking I/O and
-    bounded output queues and can attach to EventLoop. TLS and
-    Happy Eyeballs are not implemented.
+    bounded output queues and can attach to EventLoop. Optional OpenSSL TLS
+    client/server streams verify host identity and support client certificates,
+    bounded I/O and close_notify; DNS and TCP setup remain synchronous.
   examples: |
     if (auto link = net::Link::connect({"example.com", 23})) {
       link->on_data([&](auto bytes){ feed(bytes); });
@@ -576,19 +577,22 @@
 
 - name: SSH
   path: "include/TTyUtils/TTyUtils-SSH.hpp"
-  exposes: [ssh::Session, ssh::Channel, ssh::Auth, ssh::KnownHosts, ssh::Sftp, ssh::AgentClient]
-  depends_on: [NetLink, Config, TTyTk::PsuedoTerm]
+  exposes: [ssh::Session, ssh::Channel, ssh::Auth, ssh::KnownHosts, ssh::Sftp, ssh::AgentClient, ssh::PtyOptions, ssh::FileInfo, ssh::DirectoryEntry, ssh::ForwardListener, ssh::available]
+  depends_on: [NetLink]
   description: >-
-    SSH2 client: transport crypto (curve25519/AES-GCM/chacha20-poly1305),
-    auth via agent, key files and password/keyboard-interactive,
-    known_hosts verification with TOFU prompts, PTY channels that
-    forward window resizes, exec/subsystem channels, port forwarding,
-    and a minimal SFTP subset (stat/read/write/dir) for pickers.
+    Optional libssh2 SSH2 client with modern algorithm preferences, required
+    SHA256 pin or plain/hashed known_hosts validation, password/key/agent/
+    keyboard-interactive authentication, PTY/shell/exec/subsystem channels,
+    direct and reverse forwarding, and SFTP stat/read/write/list/mkdir/remove.
+    Operations are synchronous; use a worker outside the UI event loop.
   examples: |
-    ssh::Session s(co_await net::Link::connect({host, 22}));
-    co_await s.auth(ssh::Auth::agent(user));
-    auto ch = co_await s.open_pty({.term="xterm-256color", .cols=80, .rows=24});
-    ch.on_data(feed_terminal);
+    ssh::KnownHosts hosts;
+    hosts.file("/home/user/.ssh/known_hosts");
+    if (auto s = ssh::Session::connect({"host", 22}, hosts)) {
+      if (s->auth(ssh::Auth::agent("user"))) {
+        auto channel = s->open_pty();
+      }
+    }
 
 - name: Telnet
   path: "include/TTyUtils/TTyUtils-Telnet.hpp"
@@ -667,31 +671,31 @@
 
 - name: SessionShare
   path: "include/TTyUtils/TTyUtils-SessionShare.hpp"
-  exposes: [share::Host, share::Guest, share::Permissions, share::Presence]
-  depends_on: [P2P, Multiplex, Terminal]
+  exposes: [share::Host, share::Guest, share::Peer, share::Permissions, share::Presence]
+  depends_on: [P2P, Multiplex, Terminal, NetLink]
   description: >-
-    Collaborative terminal sharing over P2P: host grants read-only or
-    read-write access per guest, guests see live output and (with
-    permission) type into the shared session, presence shows remote
-    cursors/selections in shared editors, and everything rides the
-    Noise-encrypted channels with SAS verification.
+    Authenticated, versioned terminal stream sharing over verified TLS.
+    Expiring single-use cryptographic invitations grant host-enforced read-only
+    or read-write capabilities. Bounded binary frames deliver live output,
+    guest input and resize events; the caller attaches the existing PTY.
   examples: |
-    share::Host h(session);
-    auto invite = h.invite(share::Permissions::ReadOnly);
-    // send invite string out-of-band; guest: share::Guest::join(invite)
+    share::Host host;
+    if (host.listen({"127.0.0.1", 9000}, net::TlsContext::server(cert, key))) {
+      auto invite = host.invite(share::Permissions::ReadOnly);
+    }
 
 # ── System integration ─────────────────────────────────────────────────────
 
 - name: Terminal
   path: "include/TTyUtils/TTyUtils-Terminal.hpp"
   exposes: [term::Terminal, term::Emulator, term::Scrollback, term::hook_osc]
-  depends_on: [Widget, EventLoop, TTyTk::PsuedoTerm, TTyTk::EscapeCodes, TTyTk::CellBuffer, TTyTk::Automaton, TTyTk::CharWidth, TTyTk::ColorTools, TTyTk::Encoding, TTyTk::Grampheme, TTyTk::Winsize]
+  depends_on: [EventLoop, TTyTk::PsuedoTerm, TTyTk::VirtTools, TTyTk::Winsize]
   description: >-
-    Embedded terminal emulator widget: spawns a child on a TTyTk PTY,
-    interprets VT/xterm sequences (the decoder from TTyTk::EscapeCodes)
-    into a cell grid with scrollback, handles resize propagation, mouse
-    reporting passthrough, OSC hooks (title, cwd via OSC 7, clipboard
-    policy for OSC 52), and URL/path detection for click-to-open.
+    Embedded terminal spawns a child with the initial PTY size, uses the shared
+    VirtualTerm parser and screen model, preserves scrollback, replies to
+    supported device queries, provides input-mode helpers and output callbacks,
+    and queues partial PTY writes. OSC/DCS (clipboard, URLs, image data) are
+    delegated to the application policy.
   examples: |
     term::Terminal t;
     t.spawn({"bash", "-l"});

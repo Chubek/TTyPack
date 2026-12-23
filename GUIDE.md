@@ -107,3 +107,13 @@ When adding or changing a module:
 
 Keep API comments close to declarations and keep the manual focused on
 concepts, workflows, invariants, and examples.
+
+## Optional transport validation
+
+The dependency-free tests do not require external libraries. To exercise
+TLS, mutual TLS and authenticated sharing with disposable localhost
+certificates, run `scripts/check-secure.sh`. With the test SSH environment
+variables described in the transport manual, it also exercises the libssh2
+backend against a local test server. Keep all private key fixtures outside
+the repository. Build all translation units with identical transport feature
+macros.

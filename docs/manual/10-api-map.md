@@ -102,7 +102,12 @@ The viewer modules are `Pager`, `HexView`, `MarkdownView`, `LogView`, and
 ### Transports and integration
 
 The transport modules are `NetLink`, `Telnet`, `SSH`, `Serial`, `Multiplex`,
-`SessionShare`, `P2P`, and `Roam`. System integration is provided by `Shell`,
+`SessionShare`, `P2P`, and `Roam`. `NetLink` exports optional
+`TlsContext` and `TlsStream`; `SSH` exports `Session`, `Channel`,
+`KnownHosts`, `Auth`, `ForwardListener` and `Sftp`. `SessionShare`
+exports `Host`, `Peer` and `Guest` for authenticated TLS capabilities.
+`term::Emulator` shares `ttytk::VirtualTerm` for all screen state.
+System integration is provided by `Shell`,
 `Clipboard`, `Notify`, `Config`, and `KeyMap`.
 
 ## Public symbol groups

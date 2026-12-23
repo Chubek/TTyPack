@@ -41,12 +41,24 @@ auto& screen = terminal.screen();
 
 The virtual terminal applies parser events to a `CellBuffer`, making it useful
 for tests, log processors, recording playback, and remote-session servers.
-It implements a VT/ANSI subset, including cursor, erase, scroll, rendition,
-and alternate-screen operations. It does not emulate every xterm extension
-or answer terminal queries. `output()` is the raw input transcript; use
-`screen()` to read the rendered cell state.
-`Terminal` in TTyUtils builds the interactive widget and PTY lifecycle on top
-of the same idea.
+`VirtualTerm` and `term::Emulator` now share a single state machine.
+Implemented operations include cursor movement/save/restore, line and cell
+insert/delete/erase, insert mode, scrolling margins, origin and autowrap,
+custom tabs, repeat, DEC line drawing and UK character set, alternate screen,
+SGR including indexed and RGB color, DEC input modes and cursor style.
+DA, DSR/CPR, DECRQM, DECRQSS (SGR, margins and cursor style) and character-size
+queries produce replies through `on_response`. `Terminal` automatically
+returns them to its local child using its bounded write queue.
+
+`output()` is a bounded raw input transcript; use `screen()` for the
+rendered state. `Emulator` disables the transcript and retains scrollback.
+Its `arrow`, `paste` and `focus` helpers respect negotiated input modes.
+OSC/DCS callbacks are notifications, not automatic privileged actions.
+Unsupported controls are ignored, with unsupported DECRQSS requests reported
+as failures. This is not exhaustive xterm/Kitty conformance: image rendering,
+double-width/double-height lines, rectangular/selective erase, full charset
+coverage, window management and many emulator-specific extensions remain
+outside the implemented screen model.
 
 ## Clipboard, hyperlinks, and images
 

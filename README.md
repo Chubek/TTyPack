@@ -64,3 +64,27 @@ TTyPack is POSIX-first. Linux and macOS are the supported platform targets
 for OS-facing headers. Terminal emulation and extension support cover a
 subset of terminal behavior, not a complete xterm replacement. The
 dependency-free build does not provide TLS or SSH authentication.
+
+
+## Secure transports (optional)
+
+Enable the SSH2 client and TLS/session-sharing backends during configuration:
+
+```sh
+cmake -S . -B build -DTTYPACK_WITH_SSH=ON -DTTYPACK_WITH_TLS=ON
+cmake --build build
+```
+
+These options require libssh2 >= 1.11.1 and OpenSSL >= 1.1.1 respectively.
+Use maintained releases of both libraries. TTyTk and the disabled-backend
+build remain dependency-free. For direct compilation without CMake:
+
+```sh
+c++ -std=c++20 -DTTYPACK_WITH_SSH -DTTYPACK_WITH_TLS -Iinclude app.cpp \
+    -pthread $(pkg-config --cflags --libs libssh2 openssl)
+```
+
+All translation units must use the same feature definitions. SSH requires
+verified host keys before credentials; TLS requires verified certificates
+and DNS/IP identity. See the [transport manual](docs/manual/05-os-and-transports.md)
+for API examples, capability sharing, integration tests and deployment limits.

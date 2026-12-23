@@ -49,6 +49,22 @@ target_include_directories(
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 
+option(TTYPACK_WITH_TLS "Enable OpenSSL TLS and authenticated terminal sharing" OFF)
+option(TTYPACK_WITH_SSH "Enable libssh2 SSH2 client support" OFF)
+
+if(TTYPACK_WITH_TLS)
+    find_package(OpenSSL 1.1.1 REQUIRED)
+    target_compile_definitions(TTyUtils INTERFACE TTYPACK_WITH_TLS)
+    target_link_libraries(TTyUtils INTERFACE OpenSSL::SSL OpenSSL::Crypto)
+endif()
+
+if(TTYPACK_WITH_SSH)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(LIBSSH2 REQUIRED IMPORTED_TARGET libssh2>=1.11.1)
+    target_compile_definitions(TTyUtils INTERFACE TTYPACK_WITH_SSH)
+    target_link_libraries(TTyUtils INTERFACE PkgConfig::LIBSSH2)
+endif()
+
 if(TTYPACK_BUILD_TESTS)
     enable_testing()
 
@@ -87,6 +103,7 @@ if(TTYPACK_BUILD_TESTS)
         endif()
 
         add_test(NAME "${test_target}" COMMAND "${test_target}")
+        set_tests_properties("${test_target}" PROPERTIES SKIP_RETURN_CODE 77)
     endforeach()
 endif()
 
